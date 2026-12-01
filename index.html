@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Snake Type Battle — a typing game for kids</title>
+<meta name="description" content="Snake Type Battle is a friendly browser typing game for young kids. Type the words on the snakes to zap them with magic sparkles before they reach the bottom!">
+<meta property="og:title" content="Snake Type Battle — a typing game for kids">
+<meta property="og:description" content="A friendly rail-shooter typing game for kids ages 5–8. Type simple words to zap the silly snakes, earn stars, and beat the big Boss Snake!">
+<meta property="og:image" content="https://pomf2.lain.la/f/bkf88x62.png">
+<meta property="og:type" content="website">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Baloo+2:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#128013;</text></svg>">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="logo">Snake <span>Type</span> Battle</div>
+    <div class="controls">
+      <button id="btn-pause" class="ctl-btn" title="Pause the game">Pause</button>
+      <button id="btn-sound" class="ctl-btn" title="Turn sound on or off">Sound: On</button>
+      <button id="btn-restart" class="ctl-btn" title="Start over">Restart</button>
+    </div>
+  </header>
+
+  <div id="hud">
+    <div class="hud-item" id="hud-hearts" title="Hearts"></div>
+    <div class="hud-item">Level <b id="hud-level">1</b></div>
+    <div class="hud-item">Score <b id="hud-score">0</b></div>
+    <div class="hud-item">Stars <b id="hud-stars">0</b></div>
+    <div class="hud-item" id="hud-combo-wrap">Combo <b id="hud-combo">x0</b></div>
+    <div class="hud-item hud-progress">
+      <div id="progress-track"><div id="progress-fill"></div></div>
+      <span id="progress-label">Snakes: 0/6</span>
+    </div>
+  </div>
+
+  <div id="stage">
+    <canvas id="game" width="960" height="620"></canvas>
+
+    <div id="overlay-start" class="overlay">
+      <h1 class="big-title">Snake <span>Type</span> Battle</h1>
+      <p class="tagline">The silly snakes are sliding down!<br>Type the word on a snake to zap it with magic sparkles.</p>
+      <div class="howto">
+        <div class="howto-row"><span class="key-cap">a</span><span class="key-cap">b</span><span class="key-cap">c</span><p>Look at the word bubble, then press the glowing keys.</p></div>
+        <div class="howto-row"><span class="heart-glyph">&#10084;</span><p>Don't let the snakes reach the bottom, or you lose a heart!</p></div>
+        <div class="howto-row"><span class="star-glyph">&#9733;</span><p>Beat the big Boss Snake at the end of every level to earn stars!</p></div>
+      </div>
+      <button id="btn-start" class="big-btn">Start Playing!</button>
+      <p class="fineprint">Made for little typists, ages 5–8. Easy words only!</p>
+    </div>
+
+    <div id="overlay-level" class="overlay hidden">
+      <h1 class="big-title small">Level <span id="level-done-num">1</span> Done!</h1>
+      <div id="level-stars" class="earned-stars"></div>
+      <p class="tagline" id="level-done-text">Great typing!</p>
+      <button id="btn-next" class="big-btn">Next Level</button>
+    </div>
+
+    <div id="overlay-over" class="overlay hidden">
+      <h1 class="big-title small">Game Over</h1>
+      <p class="tagline">The snakes got through this time — but you did great!</p>
+      <div class="final-stats">
+        <div>Score<br><b id="final-score">0</b></div>
+        <div>Stars<br><b id="final-stars">0</b></div>
+        <div>Best Combo<br><b id="final-combo">x0</b></div>
+      </div>
+      <button id="btn-again" class="big-btn">Play Again</button>
+    </div>
+
+    <div id="overlay-win" class="overlay hidden">
+      <h1 class="big-title small">You Win!</h1>
+      <div id="win-stars" class="earned-stars"></div>
+      <p class="tagline">You beat every Boss Snake. You are a Typing Star!</p>
+      <div class="final-stats">
+        <div>Score<br><b id="win-score">0</b></div>
+        <div>Stars<br><b id="win-stars-count">0</b></div>
+        <div>Best Combo<br><b id="win-combo">x0</b></div>
+      </div>
+      <button id="btn-win-again" class="big-btn">Play Again</button>
+    </div>
+
+    <div id="overlay-paused" class="overlay hidden">
+      <h1 class="big-title small">Paused</h1>
+      <p class="tagline">Take a little rest.</p>
+      <button id="btn-resume" class="big-btn">Keep Playing</button>
+    </div>
+  </div>
+
+  <div id="hint-bar">Type the word on the snake that is closest to the bottom. The glowing key shows what to press next!</div>
+  <div id="keyboard" aria-label="On-screen keyboard"></div>
+
+  <footer id="foot">Built for <a href="https://poidh.xyz/base/bounty/1573" target="_blank" rel="noopener">poidh bounty #1573</a> &middot; Free and open source (MIT)</footer>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
