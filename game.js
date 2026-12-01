@@ -130,6 +130,9 @@ let state = 'start'; // start | playing | celebrate | levelDone | gameOver | win
 let pausedFrom = 'playing';
 let level, score, totalStars, hearts, combo, bestCombo;
 let snakes, particles, beams, floaters, confetti;
+let projectiles = [];        // magic stars flying from the wand to a snake
+let frogCast = 0;            // seconds left of the frog's cast animation
+let mysteryTipShown = false; // "Mystery snake!" hint floater shown this run?
 let target = null;
 let wordsDone, mistakesThisLevel, heartsLostThisLevel, levelStarsEarned;
 let spawnTimer, bossSpawned, timeNow = 0, lastTs = 0;
@@ -139,6 +142,7 @@ function resetGame() {
   level = 1; score = 0; totalStars = 0; hearts = 5;
   combo = 0; bestCombo = 0;
   snakes = []; particles = []; beams = []; floaters = []; confetti = [];
+  projectiles = []; frogCast = 0; mysteryTipShown = false;
   target = null;
   startLevel(1, true);
   updateHUD();
@@ -150,6 +154,7 @@ function startLevel(lv, fresh) {
   levelStarsEarned = 0;
   bossSpawned = false;
   snakes = []; target = null; usedWords = [];
+  projectiles = []; frogCast = 0;
   spawnTimer = fresh ? 0.6 : 1.0; // first snake comes quickly but gently
   updateHUD();
   syncChoiceUI();
@@ -191,6 +196,7 @@ function setWord(s, entry, kind, blanks) {
   s.typed = 0;                      // letters typed so far (full type)
   s.wrongForBlank = 0;              // wrong picks on the current blank
   s.wrongAtPos = 0;                 // wrong keys on the current letter (full type)
+  s.wrongTotal = 0;                 // wrong tries on this word (mystery reveal)
 }
 
 /* Boss words: always missing-letter type with 2 blanks (3 on Level 5) —
@@ -216,6 +222,8 @@ function spawnSnake(isBoss) {
     speed: isBoss ? LEVEL_SPEED[lv] * 0.5 : LEVEL_SPEED[lv] * (0.9 + Math.random() * 0.2),
     color: color, boss: !!isBoss,
     wordsLeft: 1,
+    mystery: false, revealed: false, wrongTotal: 0,
+    frozen: false, hitT: 0, shotPending: false,
     phase: Math.random() * Math.PI * 2,
     wobble: 0, born: timeNow
   };
@@ -239,6 +247,16 @@ function spawnSnake(isBoss) {
     } else {
       const entry = pickEntry(POOLS[5].concat(POOLS[6]));
       setWord(snake, entry, 'missing', pickBlanks(entry.w, 2));
+    }
+  }
+  // Level 5 only: about 1 in 3 regular snakes is a MYSTERY snake — the
+  // picture hides behind a big "?" and the kid works from the letters
+  // alone. (Bosses always keep their picture.) Two wrong tries reveal it.
+  if (!isBoss && lv === 5 && Math.random() < 1 / 3) {
+    snake.mystery = true;
+    if (!mysteryTipShown) {
+      mysteryTipShown = true;
+      addFloater(W / 2, 120, 'Mystery snake! No picture — use the letters!', '#a55eea');
     }
   }
   snakes.push(snake);
@@ -385,6 +403,7 @@ function handleKey(rawKey) {
       // Gentle only: a soft wobble and a soft tone. No punishment.
       t.wobble = 1;
       t.wrongForBlank++;
+      noteWrongTry(t);
       mistakesThisLevel++;
       AudioFX.keySoft();
       syncChoiceUI(); // after 2 wrong picks, the right button starts to pulse
@@ -405,16 +424,89 @@ function handleKey(rawKey) {
   } else {
     t.wobble = 1;
     t.wrongAtPos++;
+    noteWrongTry(t);
     mistakesThisLevel++;
     AudioFX.keySoft();
     syncChoiceUI(); // after 3 wrong tries, the needed keyboard key pulses
   }
 }
 
+/* Count a wrong try. On a MYSTERY snake, the second wrong try reveals
+   the hidden picture with a little sparkle — the kid tried twice, so
+   now they get the clue. Never a trap, always gentle help. */
+function noteWrongTry(t) {
+  t.wrongTotal++;
+  if (t.mystery && !t.revealed && t.wrongTotal >= 2) {
+    t.revealed = true;
+    burstStars(t.x + wiggle(t), Math.max(70, t.y - 120), 12, ['#ffd32a', '#ff5d8f', '#ffffff']);
+    AudioFX.pop();
+  }
+}
+
+/* ---------------- The frog's attack: cast -> star flight -> impact -> pop ----
+   A completed word does NOT zap the snake instantly any more. First the
+   frog CASTS (hop + wand wave, CAST_TIME), a golden star projectile
+   FLIES from the wand to the snake (FLIGHT_TIME, snake frozen so kids
+   can follow it), then IMPACT: a flash/beam and the snake shakes
+   (HIT_TIME) before it bursts into stars. Total: about 0.6 seconds of
+   clear, watchable action between the frog and the snake. */
+const CAST_TIME = 0.45;   // frog hop + wand wave
+const FLIGHT_TIME = 0.4;  // star travel time, wand -> snake
+const HIT_TIME = 0.22;    // snake shake/flash between impact and pop
+
 function completeWord(snake) {
-  AudioFX.zap();
-  setTimeout(() => AudioFX.pop(), 60);
-  beams.push({ x1: W / 2 + 34, y1: H - 78, x2: snake.x + wiggle(snake), y2: snake.y, age: 0, life: 0.22 });
+  if (snake.shotPending) return; // a star is already flying at this snake
+  snake.shotPending = true;
+  snake.frozen = true;           // hold still while the star flies
+  frogCast = CAST_TIME;          // drawFrog reads this and does the cast hop
+  AudioFX.zap();                 // zap sound at cast time
+  projectiles.push({
+    snake: snake,
+    x0: W / 2 + 68, y0: H - 116, // the wand star's tip (see drawFrog)
+    x: W / 2 + 68, y: H - 116,
+    age: 0, dur: FLIGHT_TIME
+  });
+  syncChoiceUI(); // the finished word needs no more letters — hide choices
+}
+
+/* Fly every projectile toward its (frozen) snake. On arrival: pop sound,
+   a bright beam flash, and the snake starts its shake (hitT). If the
+   snake is somehow gone (restart / level change), the star just fizzles
+   out — nothing is left hanging, so the game can never soft-lock. */
+function updateProjectiles(dt) {
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    if (snakes.indexOf(p.snake) === -1) { projectiles.splice(i, 1); continue; }
+    p.age += dt;
+    const tx = p.snake.x + wiggle(p.snake), ty = p.snake.y;
+    const t = Math.min(1, p.age / p.dur);
+    const e = 1 - Math.pow(1 - t, 3); // ease-out: fast launch, gentle landing
+    p.x = p.x0 + (tx - p.x0) * e;
+    p.y = p.y0 + (ty - p.y0) * e;
+    // sparkle trail behind the flying star
+    particles.push({
+      x: p.x + (Math.random() * 14 - 7), y: p.y + (Math.random() * 14 - 7),
+      vx: 0, vy: 20, life: 0.3, age: 0, size: 3 + Math.random() * 4,
+      color: Math.random() < 0.5 ? '#ffd32a' : '#ffffff', star: true
+    });
+    if (t >= 1) {
+      projectiles.splice(i, 1);
+      // IMPACT! Flash + beam, then the snake shakes before it pops.
+      AudioFX.pop();
+      beams.push({ x1: W / 2 + 34, y1: H - 78, x2: tx, y2: ty, age: 0, life: 0.18 });
+      burstStars(tx, ty, 8, ['#ffffff', '#ffd32a']);
+      p.snake.hitT = HIT_TIME;
+      p.snake.wobble = 1;
+    }
+  }
+}
+
+/* The shake is over — NOW the score, star burst and pop actually happen
+   (this is the old completeWord payoff, moved to impact time). A boss
+   with words left just gets its next word and swims on. */
+function resolveHit(snake) {
+  snake.shotPending = false;
+  snake.frozen = false;
   burstStars(snake.x + wiggle(snake), snake.y, snake.boss ? 34 : 18,
              ['#ffd32a', '#ff5d8f', '#54a0ff', '#2ed573', '#ffffff']);
   combo++;
@@ -672,7 +764,12 @@ function drawFrog() {
   const cx = W / 2, baseY = H - 16;
   ctx.save(); ctx.translate(cx, baseY);
   const bobY = Math.sin(timeNow * 2) * 2;
-  ctx.translate(0, bobY);
+  // Cast animation: while frogCast runs down (progress 0 -> 1 over
+  // CAST_TIME) the frog hops up, squashes, and leans into the spell.
+  const castP = frogCast > 0 ? 1 - frogCast / CAST_TIME : 0;
+  const castArc = Math.sin(castP * Math.PI); // 0 -> 1 -> 0 over the cast
+  ctx.translate(castArc * 5, bobY - castArc * 9);
+  ctx.scale(1 + castArc * 0.05, 1 - castArc * 0.05);
   // body
   ctx.fillStyle = '#3ecf6f';
   ctx.beginPath(); ctx.ellipse(0, -34, 44, 36, 0, 0, Math.PI * 2); ctx.fill();
@@ -708,25 +805,39 @@ function drawFrog() {
   ctx.beginPath(); ctx.ellipse(0, -65, 36, 8, 0, 0, Math.PI * 2); ctx.fill();
   drawStarShape(-4, -96, 7, '#ffd32a');
   drawStarShape(12, -80, 5, '#ffd32a');
-  // wand arm + wand, pointing up-right toward the snakes
+  // wand arm + wand, pointing up-right toward the snakes. While casting,
+  // the wand WAVES (rotates around the hand) and its star flashes big,
+  // bright and haloed — the exact moment the magic leaves the wand.
   ctx.strokeStyle = '#3ecf6f'; ctx.lineWidth = 11;
   ctx.beginPath(); ctx.moveTo(30, -44); ctx.lineTo(46, -62); ctx.stroke();
+  ctx.save();
+  ctx.translate(46, -62); // the hand — the wand pivots here
+  ctx.rotate(castArc * Math.sin(castP * Math.PI * 2) * 0.35); // wave!
   ctx.strokeStyle = '#a06a2c'; ctx.lineWidth = 6;
-  ctx.beginPath(); ctx.moveTo(44, -60); ctx.lineTo(66, -96); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-2, 2); ctx.lineTo(20, -34); ctx.stroke();
   const tw = 0.6 + 0.4 * Math.sin(timeNow * 6);
-  drawStarShape(68, -100, 10 * tw + 4, '#ffd32a');
+  const starR = (10 * tw + 4) * (1 + castArc * 0.9);
+  if (castArc > 0.05) { // glow halo behind the star while casting
+    ctx.globalAlpha = 0.35 * castArc;
+    ctx.fillStyle = '#ffd32a';
+    ctx.beginPath(); ctx.arc(22, -38, starR + 12, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  drawStarShape(22, -38, starR, '#ffd32a');
+  ctx.restore();
   ctx.restore();
 }
 
 function drawSnake(s) {
-  const headX = s.x + wiggle(s), headY = s.y;
+  const shakeX = s.hitT > 0 ? Math.sin(timeNow * 55) * 5 : 0; // zap shake!
+  const headX = s.x + wiggle(s) + shakeX, headY = s.y;
   const segs = s.boss ? 11 : 8;
   const gap = s.boss ? 17 : 13;
   const baseR = s.boss ? 30 : 21;
   // body: slithering segments trailing upward, sine-wave offsets
   for (let i = segs; i >= 1; i--) {
     const segY = headY - i * gap;
-    const segX = s.x + Math.sin(timeNow * 3 + s.phase + i * 0.55) * (8 + i * 1.6);
+    const segX = s.x + shakeX + Math.sin(timeNow * 3 + s.phase + i * 0.55) * (8 + i * 1.6);
     const r = baseR * (1 - i / (segs + 4));
     ctx.fillStyle = i % 2 === 0 ? s.color.body : s.color.dark;
     ctx.beginPath(); ctx.arc(segX, segY, r, 0, Math.PI * 2); ctx.fill();
@@ -767,6 +878,12 @@ function drawSnake(s) {
     ctx.lineTo(headX + 20, cy + 14); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#d9a400'; ctx.lineWidth = 2; ctx.stroke();
   }
+  if (s.hitT > 0) { // just got zapped: a bright flash while it shakes
+    ctx.globalAlpha = Math.min(0.75, s.hitT / HIT_TIME + 0.25);
+    ctx.fillStyle = '#fff7cc';
+    ctx.beginPath(); ctx.arc(headX, headY, baseR + 10, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
   drawCard(s, headX, headY);
 }
 
@@ -799,10 +916,16 @@ function drawCard(s, headX, headY) {
   ctx.beginPath();
   ctx.moveTo(headX - 9, by + cardH - 2); ctx.lineTo(headX + 9, by + cardH - 2); ctx.lineTo(headX, by + cardH + 12);
   ctx.closePath(); ctx.fill();
-  // the big picture
-  ctx.font = (s.boss ? 84 : 76) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Sans Color Emoji", sans-serif';
+  // the big picture — a MYSTERY snake hides it behind a big friendly "?"
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(s.emoji, bx + cardW / 2, by + (s.boss ? 62 : 58));
+  if (s.mystery && !s.revealed) {
+    ctx.font = '800 ' + (s.boss ? 84 : 76) + 'px "Baloo 2", "Fredoka", sans-serif';
+    ctx.fillStyle = '#ff9f43';
+    ctx.fillText('?', bx + cardW / 2, by + (s.boss ? 62 : 58));
+  } else {
+    ctx.font = (s.boss ? 84 : 76) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Sans Color Emoji", sans-serif';
+    ctx.fillText(s.emoji, bx + cardW / 2, by + (s.boss ? 62 : 58));
+  }
   // letter tiles
   const tileY = by + cardH - tile - 16;
   const startX = bx + (cardW - wordW) / 2;
@@ -868,6 +991,17 @@ function drawEffects(dt) {
     ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(b.x1, b.y1); ctx.lineTo(mx, my); ctx.lineTo(b.x2, b.y2); ctx.stroke();
   }
+  // magic star projectiles flying from the wand to a snake: a glowing
+  // golden star with a pale heart (its sparkle trail is real particles,
+  // spawned in updateProjectiles)
+  for (const p of projectiles) {
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = '#ffd32a';
+    ctx.beginPath(); ctx.arc(p.x, p.y, 17, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    drawStarShape(p.x, p.y, 11, '#ffd32a');
+    drawStarShape(p.x, p.y, 6, '#fff7cc');
+  }
   // sparkle particles
   particles = particles.filter(p => (p.age += dt) < p.life);
   for (const p of particles) {
@@ -902,6 +1036,16 @@ function drawEffects(dt) {
 /* ---------------- Update ---------------- */
 function update(dt) {
   if (state === 'playing') {
+    // the frog's attack: cast timer, flying stars, and hit shakes.
+    // (update() does not run while paused, so all of this freezes too.)
+    if (frogCast > 0) frogCast = Math.max(0, frogCast - dt);
+    updateProjectiles(dt);
+    for (const s of snakes.slice()) { // a zapped snake shakes, THEN pops
+      if (s.hitT > 0) {
+        s.hitT -= dt;
+        if (s.hitT <= 0) resolveHit(s);
+      }
+    }
     // one snake at a time: spawn the next when the screen is clear
     if (snakes.length === 0) {
       spawnTimer -= dt;
@@ -918,9 +1062,11 @@ function update(dt) {
     }
     for (let i = snakes.length - 1; i >= 0; i--) {
       const s = snakes[i];
-      s.y += s.speed * dt;
+      if (!s.frozen) { // a frozen snake holds still while a star flies at it
+        s.y += s.speed * dt;
+        if (s.y >= DANGER_Y) snakeEscaped(s);
+      }
       if (s.wobble > 0) s.wobble = Math.max(0, s.wobble - dt * 3);
-      if (s.y >= DANGER_Y) snakeEscaped(s);
     }
     chooseTarget();
   }
