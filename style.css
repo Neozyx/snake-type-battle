@@ -1,4 +1,4 @@
-/* Snake Type Battle — bright, friendly styling for young kids */
+/* Snake Word Battle — bright, friendly styling for young kids */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
@@ -96,6 +96,8 @@ canvas#game { display: block; width: 100%; height: auto; }
   border: 2px solid #cbd8e4; border-bottom-width: 4px;
   font-weight: 800; font-size: 18px; flex: none; text-transform: uppercase;
 }
+.pic-glyph { font-size: 34px; width: 34px; text-align: center; flex: none; line-height: 1; }
+.key-cap.blank-cap { background: #eaf3fb; border-style: dashed; color: #54a0ff; }
 .heart-glyph { color: #ff4757; font-size: 30px; width: 34px; text-align: center; flex: none; }
 .star-glyph { color: var(--yellow); font-size: 32px; width: 34px; text-align: center; flex: none; text-shadow: 0 2px 0 rgba(0,0,0,.15); }
 .big-btn {
@@ -117,11 +119,34 @@ canvas#game { display: block; width: 100%; height: auto; }
 .final-stats { display: flex; gap: 28px; font-size: 18px; font-weight: 600; }
 .final-stats b { font-size: 30px; font-weight: 800; }
 
-/* ---------- hint + keyboard ---------- */
+/* ---------- hint + letter choices ---------- */
 #hint-bar {
   text-align: center; font-weight: 700; font-size: clamp(14px, 2.4vw, 18px);
   color: #17557a;
 }
+#choices {
+  display: flex; gap: 14px; justify-content: center; align-items: center;
+  min-height: 96px; padding: 2px 0;
+}
+#choices.hidden { visibility: hidden; }
+.choice-btn {
+  font-family: inherit; font-weight: 800; text-transform: uppercase;
+  width: 84px; height: 84px; font-size: 44px;
+  border: none; border-radius: 22px; cursor: pointer;
+  background: #ffffff; color: var(--ink);
+  box-shadow: 0 6px 0 #b9c9d8, 0 8px 16px rgba(36,59,83,.18);
+  transition: transform .08s ease, box-shadow .08s ease;
+  user-select: none; -webkit-user-select: none; touch-action: manipulation;
+}
+.choice-btn:hover { transform: translateY(-2px) scale(1.04); }
+.choice-btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #b9c9d8; }
+.choice-btn.hint {
+  background: var(--yellow); color: #7a5200;
+  box-shadow: 0 6px 0 #d9a400, 0 0 0 5px rgba(255,211,42,.5);
+  animation: pulse 0.9s ease-in-out infinite;
+}
+
+/* ---------- on-screen keyboard ---------- */
 #keyboard { display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 4px 0 2px; }
 .kb-row { display: flex; gap: 6px; }
 .kb-key {

@@ -1,28 +1,61 @@
 /* ============================================================
-   Snake Type Battle — a typing game for young kids (ages 5–8)
+   Snake Word Battle — a picture word game for young kids (ages 5–8)
    Plain JavaScript + Canvas + WebAudio. No dependencies.
+
+   Two snake types:
+   - Missing-letter snakes (Levels 1–5): a picture card and a word
+     with 1–2 letters missing. Pick the missing letter from 3 big
+     choice buttons, or type it.
+   - Full-word snakes (Levels 4–5 only): the whole word is hidden —
+     type every letter, one by one.
    ============================================================ */
 'use strict';
 
-/* ---------------- Word banks: ONLY simple words kids know ---------------- */
-const WORD_BANKS = {
-  1: ['a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q','r','s','t','u','v','w','x','y','z'],
-  2: ['at','in','on','it','is','me','we','go','no','up','do','he','so','my','by'],
-  3: ['cat','dog','sun','pig','cow','egg','ant','bee','hen','fox','bus','cup','hat','bed','red','run','jam','pie','zoo','mom','dad'],
-  4: ['fish','frog','bird','lion','bear','cake','milk','book','ball','star','moon','rain','snow','duck','jump','play','tree','boat'],
-  5: ['apple','happy','water','tiger','horse','house','mouse','train','smile','plant','grape','lemon','panda','zebra']
-};
+/* ---------------- Word banks: ONLY animals and fruit kids know ---------------- */
+/* w = word, e = picture (emoji) */
+const WORD_LIST = [
+  // Animals
+  { w: 'cat', e: '🐱' }, { w: 'dog', e: '🐶' }, { w: 'pig', e: '🐷' },
+  { w: 'cow', e: '🐮' }, { w: 'hen', e: '🐔' }, { w: 'bee', e: '🐝' },
+  { w: 'ant', e: '🐜' }, { w: 'fox', e: '🦊' }, { w: 'owl', e: '🦉' },
+  { w: 'fish', e: '🐟' }, { w: 'frog', e: '🐸' }, { w: 'lion', e: '🦁' },
+  { w: 'bear', e: '🐻' }, { w: 'duck', e: '🦆' }, { w: 'goat', e: '🐐' },
+  { w: 'bird', e: '🐦' },
+  { w: 'zebra', e: '🦓' }, { w: 'tiger', e: '🐯' }, { w: 'panda', e: '🐼' },
+  { w: 'horse', e: '🐴' }, { w: 'mouse', e: '🐭' }, { w: 'snake', e: '🐍' },
+  { w: 'monkey', e: '🐵' }, { w: 'rabbit', e: '🐰' },
+  // Fruit
+  { w: 'apple', e: '🍎' }, { w: 'pear', e: '🍐' }, { w: 'peach', e: '🍑' },
+  { w: 'lemon', e: '🍋' }, { w: 'banana', e: '🍌' }, { w: 'grape', e: '🍇' },
+  { w: 'orange', e: '🍊' }, { w: 'kiwi', e: '🥝' }, { w: 'mango', e: '🥭' },
+  { w: 'cherry', e: '🍒' }, { w: 'melon', e: '🍉' }, { w: 'berry', e: '🍓' }
+];
+const POOLS = { 3: [], 4: [], 5: [], 6: [] };
+WORD_LIST.forEach(en => { POOLS[en.w.length].push(en); });
+/* Level 1 is extra gentle: 3-letter words whose MIDDLE letter is a vowel,
+   and only that middle letter is missing (c_t, d_g, p_g…). */
+const L1_POOL = POOLS[3].filter(en => 'aeiou'.indexOf(en.w[1]) !== -1);
 
-/* How many normal snakes to zap before the Boss appears.
-   Level 1 is extra long on purpose: ~10 single letters so a total
-   beginner can settle in before ever seeing a real word. */
-const LEVEL_QUOTA = { 1: 10, 2: 8, 3: 8, 4: 9, 5: 9 };
+function levelPool(lv) {
+  if (lv === 1) return L1_POOL;
+  if (lv === 2) return POOLS[3].concat(POOLS[4]);
+  return POOLS[4].concat(POOLS[5]); // level 3
+}
+function bossPool(lv) {
+  if (lv === 1) return POOLS[3].concat(POOLS[4]);
+  if (lv === 2) return POOLS[4];
+  if (lv === 3) return POOLS[4].concat(POOLS[5]);
+  if (lv === 4) return POOLS[5];
+  return POOLS[5].concat(POOLS[6]); // level 5
+}
 
-/* Gentle difficulty: speed (px/sec) and spawn gap (sec) creep up
-   only a little each level — never a sudden jump. */
-const LEVEL_SPEED = { 1: 26, 2: 32, 3: 38, 4: 44, 5: 50 };
-const LEVEL_SPAWN = { 1: 2.6, 2: 2.4, 3: 2.2, 4: 2.0, 5: 1.9 };
-const LEVEL_MAX_ON_SCREEN = { 1: 1, 2: 2, 3: 2, 4: 3, 5: 3 };
+/* How many words to finish before the Boss appears. */
+const LEVEL_QUOTA = { 1: 8, 2: 8, 3: 8, 4: 8, 5: 8 };
+
+/* Gentle difficulty: snake speed (px/sec) creeps up only a little
+   each level — never a sudden jump. One snake at a time, always:
+   young kids think about ONE picture word at a time. */
+const LEVEL_SPEED = { 1: 22, 2: 26, 3: 30, 4: 34, 5: 38 };
 
 const SNAKE_COLORS = [
   { body: '#2ed573', dark: '#1e9e54', belly: '#b8f4cd' },
@@ -98,8 +131,8 @@ let pausedFrom = 'playing';
 let level, score, totalStars, hearts, combo, bestCombo;
 let snakes, particles, beams, floaters, confetti;
 let target = null;
-let defeatedThisLevel, mistakesThisLevel, heartsLostThisLevel, levelStarsEarned;
-let spawnTimer, bossSpawned, bossDefeated, timeNow = 0, lastTs = 0;
+let wordsDone, mistakesThisLevel, heartsLostThisLevel, levelStarsEarned;
+let spawnTimer, bossSpawned, timeNow = 0, lastTs = 0;
 let usedWords = [];
 
 function resetGame() {
@@ -113,62 +146,190 @@ function resetGame() {
 
 function startLevel(lv, fresh) {
   level = lv;
-  defeatedThisLevel = 0; mistakesThisLevel = 0; heartsLostThisLevel = 0;
+  wordsDone = 0; mistakesThisLevel = 0; heartsLostThisLevel = 0;
   levelStarsEarned = 0;
-  bossSpawned = false; bossDefeated = false;
+  bossSpawned = false;
   snakes = []; target = null; usedWords = [];
-  spawnTimer = fresh ? 0.8 : 1.2; // first snake comes quickly but gently
+  spawnTimer = fresh ? 0.6 : 1.0; // first snake comes quickly but gently
   updateHUD();
+  syncChoiceUI();
 }
 
-function pickWord(lv) {
-  const bank = WORD_BANKS[lv];
-  let word, guard = 0;
-  do { word = bank[Math.floor(Math.random() * bank.length)]; guard++; }
-  while (usedWords.indexOf(word) !== -1 && guard < 12);
-  usedWords.push(word);
+function pickEntry(pool) {
+  let entry, guard = 0;
+  do { entry = pool[Math.floor(Math.random() * pool.length)]; guard++; }
+  while (usedWords.indexOf(entry.w) !== -1 && guard < 12);
+  usedWords.push(entry.w);
   if (usedWords.length > 6) usedWords.shift();
-  return word;
+  return entry;
 }
 
-/* ---------------- Snakes ---------------- */
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+
+function pickBlanks(word, n) {
+  const positions = [];
+  for (let i = 0; i < word.length; i++) positions.push(i);
+  return shuffle(positions).slice(0, n).sort((a, b) => a - b);
+}
+
+/* ---------------- Snakes & words ---------------- */
 let snakeId = 0;
+
+function setWord(s, entry, kind, blanks) {
+  s.word = entry.w;
+  s.emoji = entry.e;
+  s.kind = kind;                    // 'missing' | 'full'
+  s.blanks = blanks || [];          // missing-letter positions (missing type)
+  s.filledCount = 0;                // blanks filled so far (missing type)
+  s.typed = 0;                      // letters typed so far (full type)
+  s.wrongForBlank = 0;              // wrong picks on the current blank
+  s.wrongAtPos = 0;                 // wrong keys on the current letter (full type)
+}
+
+/* Boss words: always missing-letter type with 2 blanks (3 on Level 5) —
+   EXCEPT the Level 5 boss, whose second word is a full-word type. */
+function setBossWord(s, isFirstWord) {
+  if (!isFirstWord && level === 5) {
+    setWord(s, pickEntry(POOLS[5].concat(POOLS[6])), 'full', []);
+    return;
+  }
+  const entry = pickEntry(bossPool(level));
+  setWord(s, entry, 'missing', pickBlanks(entry.w, level === 5 ? 3 : 2));
+}
+
 function spawnSnake(isBoss) {
   const lv = level;
-  const wordLevel = isBoss ? Math.min(5, lv + (lv < 5 ? 1 : 0)) : lv;
-  // Boss uses a word from the NEXT level's set (level 5 boss: same set, typed twice).
-  const word = isBoss && lv === 5 ? pickWord(5) : (isBoss ? pickWord(wordLevel) : pickWord(lv));
-  const laneX = 90 + Math.random() * (W - 180);
+  const laneX = 130 + Math.random() * (W - 260);
   const color = SNAKE_COLORS[Math.floor(Math.random() * SNAKE_COLORS.length)];
   const snake = {
     id: ++snakeId,
     x: laneX, y: isBoss ? -150 : -70,
-    word: word, progress: 0,
-    speed: isBoss ? LEVEL_SPEED[lv] * 0.55 : LEVEL_SPEED[lv] * (0.9 + Math.random() * 0.2),
+    word: '', emoji: '', kind: 'missing', blanks: [],
+    filledCount: 0, typed: 0, wrongForBlank: 0, wrongAtPos: 0,
+    speed: isBoss ? LEVEL_SPEED[lv] * 0.5 : LEVEL_SPEED[lv] * (0.9 + Math.random() * 0.2),
     color: color, boss: !!isBoss,
-    hp: isBoss ? (lv >= 3 ? 2 : 1) : 1,
+    wordsLeft: 1,
     phase: Math.random() * Math.PI * 2,
     wobble: 0, born: timeNow
   };
+  if (isBoss) {
+    snake.wordsLeft = lv >= 3 ? 2 : 1; // bosses on Levels 3+ need two words
+    setBossWord(snake, true);
+    AudioFX.bossRoar();
+  } else if (lv <= 3) {
+    const entry = pickEntry(levelPool(lv));
+    let blanks;
+    if (lv === 1) blanks = [1];                       // middle vowel only
+    else if (lv === 2) blanks = pickBlanks(entry.w, 1);
+    else blanks = pickBlanks(entry.w,                 // level 3: 1, then some 2
+      (wordsDone >= Math.ceil(LEVEL_QUOTA[3] / 2) && Math.random() < 0.6) ? 2 : 1);
+    setWord(snake, entry, 'missing', blanks);
+  } else {
+    // Levels 4–5: mix missing-letter snakes and full-word snakes, ~half each.
+    if (Math.random() < 0.5) {
+      const entry = pickEntry(lv === 4 ? POOLS[4].concat(POOLS[5]) : POOLS[5].concat(POOLS[6]));
+      setWord(snake, entry, 'full', []);
+    } else {
+      const entry = pickEntry(POOLS[5].concat(POOLS[6]));
+      setWord(snake, entry, 'missing', pickBlanks(entry.w, 2));
+    }
+  }
   snakes.push(snake);
-  if (isBoss) AudioFX.bossRoar();
+  syncChoiceUI();
   return snake;
 }
 
 function chooseTarget() {
-  // Keep typing the same snake once started.
-  if (target && snakes.indexOf(target) !== -1 && target.progress > 0) return target;
-  // Otherwise target the snake closest to the bottom.
+  // One snake at a time — the target is simply the snake on screen.
   let best = null;
   for (const s of snakes) if (!best || s.y > best.y) best = s;
   target = best;
   return target;
 }
 
+/* The letter the kid needs right now, or null. */
 function neededLetter() {
   const t = chooseTarget();
   if (!t) return null;
-  return t.word[t.progress] || null;
+  if (t.kind === 'missing') {
+    const pos = t.blanks[t.filledCount];
+    return pos === undefined ? null : t.word[pos];
+  }
+  return t.typed < t.word.length ? t.word[t.typed] : null;
+}
+
+/* ---------------- Letter choices (missing-letter snakes) ---------------- */
+const VOWELS = ['a', 'e', 'i', 'o', 'u'];
+/* Letters that look or sound a bit alike — plausible wrong picks. */
+const SIMILAR = {
+  b: ['d', 'p', 'q'], d: ['b', 'p', 't'], p: ['q', 'b', 'd'], q: ['p', 'g'],
+  m: ['n', 'w'], n: ['m', 'h'], u: ['v', 'n'], v: ['u', 'w', 'f'],
+  c: ['s', 'k', 'o'], s: ['c', 'z'], g: ['q', 'j'], j: ['g', 'y'],
+  f: ['t', 'v'], t: ['f', 'r', 'd'], r: ['n', 'e'], l: ['i', 't'],
+  k: ['c', 'x'], x: ['k', 's'], y: ['j', 'u'], z: ['s'], h: ['n', 'm'],
+  w: ['m', 'v']
+};
+
+function makeChoices(correct, word) {
+  let pool;
+  if (VOWELS.indexOf(correct) !== -1) {
+    // A missing vowel? The choices are the other plausible vowels.
+    pool = VOWELS.filter(v => v !== correct);
+  } else {
+    pool = (SIMILAR[correct] || []).slice();
+    // Alphabet neighbours are plausible too.
+    const code = correct.charCodeAt(0);
+    [code - 1, code + 1].forEach(c => {
+      const ch = String.fromCharCode(c);
+      if (/^[a-z]$/.test(ch) && ch !== correct && pool.indexOf(ch) === -1) pool.push(ch);
+    });
+    // And so are the word's other letters.
+    word.split('').forEach(ch => {
+      if (ch !== correct && pool.indexOf(ch) === -1) pool.push(ch);
+    });
+  }
+  pool = shuffle(pool.filter(ch => ch !== correct));
+  return shuffle([correct, pool[0], pool[1]]);
+}
+
+let choiceLetters = [];
+
+/* Rebuild the 3 big choice buttons for the current blank, or hide them.
+   Also manages the full-word keyboard hint (pulse the needed key after
+   3 wrong tries on the same letter). Keys are NEVER pre-highlighted —
+   the kid has to think first! */
+function syncChoiceUI() {
+  const box = $('choices');
+  markNeededKey(null);
+  const t = state === 'playing' ? chooseTarget() : null;
+  if (!t) { box.innerHTML = ''; box.classList.add('hidden'); choiceLetters = []; return; }
+  if (t.kind === 'full') {
+    box.innerHTML = ''; box.classList.add('hidden'); choiceLetters = [];
+    if (t.wrongAtPos >= 3) markNeededKey(t.word[t.typed]); // gentle hint
+    return;
+  }
+  const pos = t.blanks[t.filledCount];
+  if (pos === undefined) { box.innerHTML = ''; box.classList.add('hidden'); choiceLetters = []; return; }
+  const correct = t.word[pos];
+  choiceLetters = makeChoices(correct, t.word);
+  box.innerHTML = '';
+  choiceLetters.forEach(ch => {
+    const b = document.createElement('button');
+    b.className = 'choice-btn' + (t.wrongForBlank >= 2 && ch === correct ? ' hint' : '');
+    b.type = 'button';
+    b.textContent = ch;
+    b.setAttribute('aria-label', 'Letter ' + ch);
+    b.addEventListener('pointerdown', e => { e.preventDefault(); handleKey(ch); });
+    box.appendChild(b);
+  });
+  box.classList.remove('hidden');
 }
 
 /* ---------------- Particles & effects ---------------- */
@@ -200,26 +361,53 @@ function addFloater(x, y, text, color) {
   floaters.push({ x: x, y: y, text: text, color: color || '#ff9f43', age: 0, life: 1.0 });
 }
 
-/* ---------------- Input ---------------- */
+/* ---------------- Input: choice buttons, physical & on-screen keyboard ---------------- */
 function handleKey(rawKey) {
   if (state !== 'playing') return;
   const key = (rawKey || '').toLowerCase();
   if (!/^[a-z]$/.test(key)) return;
   AudioFX.ensure();
   const t = chooseTarget();
-  flashKey(key);
   if (!t) return;
-  const want = t.word[t.progress];
-  if (key === want) {
-    t.progress++;
+
+  if (t.kind === 'missing') {
+    const pos = t.blanks[t.filledCount];
+    if (pos === undefined) return;
+    if (key === t.word[pos]) {
+      t.filledCount++;
+      t.wrongForBlank = 0;
+      AudioFX.keyGood();
+      flashKey(key);
+      burstStars(t.x + wiggle(t), t.y - 40, 3, ['#ffd32a', '#ffffff']);
+      if (t.filledCount >= t.blanks.length) completeWord(t);
+      else syncChoiceUI();
+    } else {
+      // Gentle only: a soft wobble and a soft tone. No punishment.
+      t.wobble = 1;
+      t.wrongForBlank++;
+      mistakesThisLevel++;
+      AudioFX.keySoft();
+      syncChoiceUI(); // after 2 wrong picks, the right button starts to pulse
+    }
+    return;
+  }
+
+  // Full-word snake: type the whole word, letter by letter, in order.
+  if (t.typed >= t.word.length) return;
+  if (key === t.word[t.typed]) {
+    t.typed++;
+    t.wrongAtPos = 0;
     AudioFX.keyGood();
-    burstStars(t.x + wiggle(t), t.y, 3, ['#ffd32a', '#ffffff']);
-    if (t.progress >= t.word.length) completeWord(t);
+    flashKey(key);
+    burstStars(t.x + wiggle(t), t.y - 40, 3, ['#ffd32a', '#ffffff']);
+    if (t.typed >= t.word.length) completeWord(t);
+    else syncChoiceUI();
   } else {
-    // Gentle only: a soft wobble and a soft tone. No punishment.
     t.wobble = 1;
+    t.wrongAtPos++;
     mistakesThisLevel++;
     AudioFX.keySoft();
+    syncChoiceUI(); // after 3 wrong tries, the needed keyboard key pulses
   }
 }
 
@@ -231,18 +419,19 @@ function completeWord(snake) {
              ['#ffd32a', '#ff5d8f', '#54a0ff', '#2ed573', '#ffffff']);
   combo++;
   if (combo > bestCombo) bestCombo = combo;
-  const gained = snake.word.length * 10 + Math.min(combo, 10) * 2 + (snake.boss ? 50 : 0);
+  const gained = snake.word.length * 10 + Math.min(combo, 10) * 2 + (snake.boss ? 50 : 0)
+               + (snake.kind === 'missing' ? snake.blanks.length * 5 : 0);
   score += gained;
-  addFloater(snake.x, snake.y - 56, '+' + gained);
+  addFloater(snake.x, Math.max(70, snake.y - 190), '+' + gained);
 
-  if (snake.boss && snake.hp > 1) {
-    // Boss needs the word typed again (higher levels): give it a fresh word.
-    snake.hp--;
-    snake.progress = 0;
-    snake.word = pickWord(Math.min(5, level + (level < 5 ? 1 : 0)));
+  if (snake.boss && snake.wordsLeft > 1) {
+    // The Boss needs another word before it pops!
+    snake.wordsLeft--;
+    setBossWord(snake, false);
     snake.wobble = 1;
-    addFloater(snake.x, snake.y - 96, 'One more time!', '#a55eea');
+    addFloater(snake.x, Math.max(70, snake.y - 240), 'One more word!', '#a55eea');
     updateHUD();
+    syncChoiceUI();
     return;
   }
 
@@ -250,24 +439,27 @@ function completeWord(snake) {
   if (target === snake) target = null;
 
   if (snake.boss) {
-    bossDefeated = true;
     finishLevel();
   } else {
-    defeatedThisLevel++;
+    wordsDone++;
   }
   updateHUD();
+  syncChoiceUI();
 }
 
 function snakeEscaped(snake) {
   snakes.splice(snakes.indexOf(snake), 1);
   if (target === snake) target = null;
+  if (snake.boss) bossSpawned = false; // the Boss will try again in a moment
   hearts--;
   heartsLostThisLevel++;
   combo = 0;
   AudioFX.heartLost();
   burstStars(snake.x, DANGER_Y + 30, 10, ['#cbd8e4', '#ffffff']);
   addFloater(snake.x, DANGER_Y - 6, 'Ouch!', '#ff4757');
+  spawnTimer = 0.9;
   updateHUD();
+  syncChoiceUI();
   if (hearts <= 0) gameOver();
 }
 
@@ -279,6 +471,7 @@ function finishLevel() {
   spawnConfetti();
   AudioFX.levelUp();
   updateHUD();
+  syncChoiceUI();
   setTimeout(() => {
     if (state !== 'celebrate') return;
     if (level >= 5) {
@@ -294,11 +487,12 @@ function finishLevel() {
       $('level-done-num').textContent = level;
       $('level-stars').innerHTML = starRow(levelStarsEarned, 3);
       $('level-done-text').textContent =
-        levelStarsEarned === 3 ? 'Perfect typing! Not one snake got past you!' :
-        levelStarsEarned === 2 ? 'Great typing! Ready for the next level?' :
-                                 'Good job! The next level is a tiny bit faster.';
+        levelStarsEarned === 3 ? 'Perfect! Not one snake got past you!' :
+        levelStarsEarned === 2 ? 'Great word building! Ready for the next level?' :
+                                 'Good job! The next level is a tiny bit harder.';
       showOverlay('level');
     }
+    syncChoiceUI();
   }, 2100);
 }
 
@@ -308,6 +502,7 @@ function gameOver() {
   $('final-stars').textContent = totalStars;
   $('final-combo').textContent = 'x' + bestCombo;
   showOverlay('over');
+  syncChoiceUI();
 }
 
 function starRow(earned, total) {
@@ -327,9 +522,9 @@ function updateHUD() {
   hudCombo.textContent = 'x' + combo;
   hudComboWrap.classList.toggle('hot', combo >= 3);
   const quota = LEVEL_QUOTA[level];
-  progressFill.style.width = Math.min(100, defeatedThisLevel / quota * 100) + '%';
-  progressLabel.textContent = bossSpawned && !bossDefeated ? 'Boss Snake!' : ('Snakes: ' + defeatedThisLevel + '/' + quota);
-  markNeededKey();
+  progressFill.style.width = Math.min(100, wordsDone / quota * 100) + '%';
+  const bossOut = snakes.some(s => s.boss);
+  progressLabel.textContent = bossOut ? 'Boss Snake!' : ('Words: ' + wordsDone + '/' + quota);
 }
 
 /* ---------------- On-screen keyboard ---------------- */
@@ -352,11 +547,11 @@ const keyEls = {};
   });
 })();
 
-function markNeededKey() {
+/* Keys are NOT pre-highlighted — the kid thinks first. This is only
+   used as a gentle hint for full-word snakes after 3 wrong tries. */
+function markNeededKey(letter) {
   for (const ch in keyEls) keyEls[ch].classList.remove('needed');
-  if (state !== 'playing') return;
-  const need = neededLetter();
-  if (need && keyEls[need]) keyEls[need].classList.add('needed');
+  if (letter && keyEls[letter]) keyEls[letter].classList.add('needed');
 }
 function flashKey(ch) {
   const el = keyEls[ch];
@@ -372,15 +567,23 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------------- Buttons ---------------- */
-$('btn-start').addEventListener('click', () => { AudioFX.ensure(); resetGame(); state = 'playing'; showOverlay(null); updateHUD(); });
-$('btn-again').addEventListener('click', () => { AudioFX.ensure(); resetGame(); state = 'playing'; showOverlay(null); updateHUD(); });
-$('btn-win-again').addEventListener('click', () => { AudioFX.ensure(); resetGame(); state = 'playing'; showOverlay(null); updateHUD(); });
+function startPlaying() {
+  AudioFX.ensure();
+  resetGame();
+  state = 'playing';
+  showOverlay(null);
+  updateHUD();
+  syncChoiceUI();
+}
+$('btn-start').addEventListener('click', startPlaying);
+$('btn-again').addEventListener('click', startPlaying);
+$('btn-win-again').addEventListener('click', startPlaying);
 $('btn-next').addEventListener('click', () => {
   AudioFX.ensure();
   startLevel(level + 1, false);
-  state = 'playing'; showOverlay(null); updateHUD();
+  state = 'playing'; showOverlay(null); updateHUD(); syncChoiceUI();
 });
-$('btn-restart').addEventListener('click', () => { resetGame(); state = 'start'; showOverlay('start'); });
+$('btn-restart').addEventListener('click', () => { resetGame(); state = 'start'; showOverlay('start'); syncChoiceUI(); });
 $('btn-sound').addEventListener('click', function () {
   AudioFX.enabled = !AudioFX.enabled;
   this.textContent = AudioFX.enabled ? 'Sound: On' : 'Sound: Off';
@@ -393,6 +596,7 @@ function setPaused(p) {
     state = pausedFrom; showOverlay(null);
   }
   $('btn-pause').textContent = state === 'paused' ? 'Resume' : 'Pause';
+  syncChoiceUI();
 }
 $('btn-pause').addEventListener('click', () => setPaused(state !== 'paused'));
 $('btn-resume').addEventListener('click', () => setPaused(false));
@@ -563,59 +767,87 @@ function drawSnake(s) {
     ctx.lineTo(headX + 20, cy + 14); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#d9a400'; ctx.lineWidth = 2; ctx.stroke();
   }
-  drawBubble(s, headX, headY);
+  drawCard(s, headX, headY);
 }
 
-function drawBubble(s, headX, headY) {
+/* The picture card: a big emoji picture on top, and a row of letter
+   tiles under it. Missing letters are empty tiles; letters the kid
+   has filled in turn green. */
+function drawCard(s, headX, headY) {
   const word = s.word;
-  const fontSize = s.boss ? 40 : 34;
-  ctx.font = '800 ' + fontSize + 'px "Baloo 2", "Fredoka", sans-serif';
-  const spacing = fontSize * 0.78;
-  const textW = spacing * word.length;
-  const padX = 20, bw = textW + padX * 2 - (spacing - fontSize * 0.6);
-  const bh = fontSize + 26;
-  const bx = headX - bw / 2;
-  const topSegY = headY - (s.boss ? 11 : 8) * (s.boss ? 17 : 13);
-  let by = topSegY - bh - 26;
+  const tile = s.boss ? 42 : 38, gap = 6;
+  const wordW = word.length * tile + (word.length - 1) * gap;
+  const cardW = Math.max(wordW + 44, 168);
+  const cardH = s.boss ? 196 : 182;
+  const segs = s.boss ? 11 : 8, segGap = s.boss ? 17 : 13;
+  const topSegY = headY - segs * segGap;
+  let bx = headX - cardW / 2;
+  bx = Math.max(6, Math.min(W - cardW - 6, bx));
+  let by = topSegY - cardH - 14;
   if (by < 6) by = 6;
   const shake = s.wobble > 0 ? Math.sin(timeNow * 40) * 4 * s.wobble : 0;
   const isTarget = (s === target);
   ctx.save();
   ctx.translate(shake, 0);
-  // bubble
+  // card body
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = isTarget ? '#ff9f43' : '#cbd8e4';
   ctx.lineWidth = isTarget ? 5 : 3;
-  roundRect(bx, by, bw, bh, 18); ctx.fill(); ctx.stroke();
-  // little tail
+  roundRect(bx, by, cardW, cardH, 20); ctx.fill(); ctx.stroke();
+  // little tail pointing down to the snake
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.moveTo(headX - 9, by + bh - 2); ctx.lineTo(headX + 9, by + bh - 2); ctx.lineTo(headX, by + bh + 12);
+  ctx.moveTo(headX - 9, by + cardH - 2); ctx.lineTo(headX + 9, by + cardH - 2); ctx.lineTo(headX, by + cardH + 12);
   ctx.closePath(); ctx.fill();
-  // letters
-  ctx.textBaseline = 'middle';
+  // the big picture
+  ctx.font = (s.boss ? 84 : 76) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Sans Color Emoji", sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(s.emoji, bx + cardW / 2, by + (s.boss ? 62 : 58));
+  // letter tiles
+  const tileY = by + cardH - tile - 16;
+  const startX = bx + (cardW - wordW) / 2;
+  ctx.font = '800 ' + (tile - 8) + 'px "Baloo 2", "Fredoka", sans-serif';
   for (let i = 0; i < word.length; i++) {
-    const lx = bx + padX + i * spacing;
-    if (i < s.progress) ctx.fillStyle = '#2ed573';                 // done: green
-    else if (i === s.progress && isTarget) ctx.fillStyle = '#ff9f43'; // next: orange
-    else ctx.fillStyle = '#243b53';
-    ctx.fillText(word[i], lx, by + bh / 2 + 2);
-    if (i === s.progress && isTarget) { // pulsing underline on the next letter
-      const uw = ctx.measureText(word[i]).width;
-      ctx.fillStyle = '#ff9f43';
-      const pulse = 3 + Math.sin(timeNow * 6) * 1.2;
-      roundRect(lx, by + bh - 12, uw, pulse + 2, 3); ctx.fill();
+    const x = startX + i * (tile + gap);
+    const blankIdx = s.kind === 'missing' ? s.blanks.indexOf(i) : -1;
+    const isBlank = s.kind === 'full' || blankIdx !== -1;
+    const isFilled = s.kind === 'full' ? i < s.typed : (blankIdx !== -1 && blankIdx < s.filledCount);
+    const isCurrent = isTarget && state === 'playing' &&
+      ((s.kind === 'missing' && blankIdx === s.filledCount) || (s.kind === 'full' && i === s.typed));
+    if (isFilled) {
+      ctx.fillStyle = '#2ed573';
+      roundRect(x, tileY, tile, tile, 10); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(word[i], x + tile / 2, tileY + tile / 2 + 2);
+    } else if (isBlank) {
+      ctx.fillStyle = '#f2f8fd';
+      roundRect(x, tileY, tile, tile, 10); ctx.fill();
+      if (isCurrent) {
+        ctx.strokeStyle = '#ff9f43'; ctx.lineWidth = 3.5 + Math.sin(timeNow * 6) * 1;
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = '#a8c4dc'; ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 5]);
+      }
+      roundRect(x, tileY, tile, tile, 10); ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      // a given letter of a missing-letter word
+      ctx.fillStyle = '#eef6ff';
+      roundRect(x, tileY, tile, tile, 10); ctx.fill();
+      ctx.fillStyle = '#243b53';
+      ctx.fillText(word[i], x + tile / 2, tileY + tile / 2 + 2);
     }
   }
-  // boss HP hearts
-  if (s.boss && s.hp > 1) {
+  // boss words-left hearts
+  if (s.boss && s.wordsLeft > 1) {
     ctx.fillStyle = '#ff4757'; ctx.font = '20px sans-serif'; ctx.textAlign = 'right';
-    ctx.fillText('♥'.repeat(s.hp), bx + bw - 8, by - 12);
+    ctx.fillText('♥'.repeat(s.wordsLeft), bx + cardW - 10, by + 18);
     ctx.textAlign = 'left';
   }
   ctx.restore();
-  // bouncing arrow over the targeted snake
-  if (isTarget && state === 'playing') {
+  // bouncing arrow over the targeted snake's card
+  if (isTarget && state === 'playing' && by > 24) {
     const ay = by - 16 + Math.sin(timeNow * 5) * 5;
     ctx.fillStyle = '#ff9f43';
     ctx.beginPath();
@@ -670,18 +902,19 @@ function drawEffects(dt) {
 /* ---------------- Update ---------------- */
 function update(dt) {
   if (state === 'playing') {
-    // spawn normal snakes until the level quota is met
-    if (!bossSpawned && defeatedThisLevel < LEVEL_QUOTA[level]) {
+    // one snake at a time: spawn the next when the screen is clear
+    if (snakes.length === 0) {
       spawnTimer -= dt;
-      const onScreen = snakes.filter(s => !s.boss).length;
-      if (spawnTimer <= 0 && onScreen < LEVEL_MAX_ON_SCREEN[level]) {
-        spawnSnake(false);
-        spawnTimer = LEVEL_SPAWN[level] * (0.85 + Math.random() * 0.3);
+      if (spawnTimer <= 0) {
+        if (!bossSpawned && wordsDone < LEVEL_QUOTA[level]) {
+          spawnSnake(false);
+          spawnTimer = 1.0;
+        } else if (!bossSpawned && wordsDone >= LEVEL_QUOTA[level]) {
+          bossSpawned = true;
+          spawnSnake(true);
+          addFloater(W / 2, 120, 'Here comes the Boss Snake!', '#a55eea');
+        }
       }
-    } else if (!bossSpawned && defeatedThisLevel >= LEVEL_QUOTA[level] && snakes.length === 0) {
-      bossSpawned = true;
-      spawnSnake(true);
-      addFloater(W / 2, 120, 'Here comes the Boss Snake!', '#a55eea');
     }
     for (let i = snakes.length - 1; i >= 0; i--) {
       const s = snakes[i];
@@ -690,14 +923,6 @@ function update(dt) {
       if (s.y >= DANGER_Y) snakeEscaped(s);
     }
     chooseTarget();
-    markNeededKey();
-  }
-  if (state === 'paused') {
-    ctx.fillStyle = 'rgba(36,59,83,0.55)';
-    ctx.font = '700 54px "Fredoka", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Paused', W / 2, H / 2);
-    ctx.textAlign = 'left';
   }
 }
 
@@ -708,11 +933,17 @@ function frame(ts) {
   if (state !== 'paused') timeNow += dt;
   if (state === 'playing' || state === 'celebrate' || state === 'paused') update(dt);
   drawBackground();
-  // draw non-target snakes first, target last (on top)
   const ordered = snakes.slice().sort((a, b) => (a === target ? 1 : 0) - (b === target ? 1 : 0));
   for (const s of ordered) drawSnake(s);
   drawFrog();
   drawEffects(state === 'paused' ? 0 : dt);
+  if (state === 'paused') {
+    ctx.fillStyle = 'rgba(36,59,83,0.55)';
+    ctx.font = '700 54px "Fredoka", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Paused', W / 2, H / 2);
+    ctx.textAlign = 'left';
+  }
   requestAnimationFrame(frame);
 }
 
@@ -721,4 +952,5 @@ resetGame();
 state = 'start';
 showOverlay('start');
 updateHUD();
+syncChoiceUI();
 requestAnimationFrame(frame);
